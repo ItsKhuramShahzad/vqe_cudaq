@@ -555,7 +555,7 @@ orbital that is not chosen stays doubly occupied (frozen).
 | `--active-space-rule` | Orbitals | Extra options |
 |---|---|---|
 | `energy` (default) | nearest the gap, the published spaces | `--space_idx` |
-| `bond-type` | the best space of each size by bond type (the search of `scripts/bond_type_casci.py`) | `--sizes`, `--rank`, `--bond-type-dir`, `--bond-type-compute` |
+| `bond-type` | the best space of each size by bond type (the search of `scripts/bond_type_casci.py`) | `--sizes`, `--rank`, `--ratio-max`, `--select`, … (table below) |
 | `manual` | the orbitals you list | `--active-orbitals` |
 
 ```bash
@@ -591,6 +591,48 @@ ratio = (E_corr − E_best) / |E_best|, a space passes when ratio < `--ratio-max
 python -m vqe_cudaq.cli --molecule Ethylene --integrals integrals --active-space-rule bond-type \
     --sizes all --ratio-max 0.25 --select top --top 5
 ```
+
+All options of the bond-type rule in the VQE command:
+
+| Option | Meaning | Default |
+|---|---|---|
+| `--active-space-rule bond-type` | choose the active orbitals by bond type | `energy` |
+| `--sizes 6,8 4,4` | the sizes to run, as electrons,orbitals | — (required) |
+| `--sizes all` | every size up to the two limits below, selected with the ratio | |
+| `--rank N` | with listed sizes: 1 = best E_corr of the size, 2 = second best, … | 1 |
+| `--bond-type-max-electrons N` | with `--sizes all`: largest number of active electrons | 8 |
+| `--bond-type-max-orbitals N` | with `--sizes all`: largest number of active orbitals | 10 |
+| `--ratio-max X` | with `--sizes all`: a space passes when ratio < X | 0.25 |
+| `--select best-per-size \| top \| all` | with `--sizes all`: which passing spaces get a VQE run | `best-per-size` |
+| `--top N` | with `--select top`: number of spaces | 5 |
+| `--bond-type-dir DIR` | folder with the search results (`<molecule>_bond_type_casci*.csv`) | `analysis/bond_type_casci_hpc` |
+| `--bond-type-compute missing \| never` | search sizes that are not in `DIR` yet, or only read | `missing` |
+| `--max-memory MB` | PySCF memory for a search done on the spot | 16000 |
+
+```bash
+# one size: the best (6e,8o) space, and the second best
+python -m vqe_cudaq.cli --molecule Ethylene --integrals integrals --active-space-rule bond-type --sizes 6,8
+python -m vqe_cudaq.cli --molecule Ethylene --integrals integrals --active-space-rule bond-type --sizes 6,8 --rank 2
+
+# every size up to (6e,8o), the best space of each size that passes ratio < 0.25
+python -m vqe_cudaq.cli --molecule Ethylene --integrals integrals --active-space-rule bond-type \
+    --sizes all --bond-type-max-electrons 6 --bond-type-max-orbitals 8 --ratio-max 0.25 --select best-per-size
+
+# stricter threshold (at least 90 % of E_best), all passing spaces
+python -m vqe_cudaq.cli --molecule Benzene --integrals integrals --active-space-rule bond-type \
+    --sizes all --ratio-max 0.10 --select all
+
+# a new molecule or folder: the search runs first, results are written to DIR
+python -m vqe_cudaq.cli --molecule Uracil --integrals integrals --active-space-rule bond-type \
+    --bond-type-dir analysis/bond_type_casci_new --sizes 6,8
+
+# only read existing results (stops if the size is not there); on a GPU
+python -m vqe_cudaq.cli --molecule Cytosine --integrals integrals --active-space-rule bond-type \
+    --sizes 8,10 --bond-type-compute never --target nvidia
+```
+
+The search itself (all sizes, with the Excel summaries) can also be run on its own, on a laptop
+or on the cluster: see [Active-space selection by bond type](#-active-space-selection-by-bond-type).
 
 Orbitals are named `HOMO`, `HOMO-k`, `LUMO`, `LUMO+k` (or MO numbers from 0). A chosen
 space gets its own integral file, with the orbitals in the name
