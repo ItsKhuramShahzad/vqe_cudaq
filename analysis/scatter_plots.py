@@ -23,6 +23,11 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
+try:                                    # run as a script from analysis/ or the repo root
+    from latex_report import MOL_STYLES, mol_style
+except ImportError:                     # imported as part of the analysis package
+    from .latex_report import MOL_STYLES, mol_style
+
 BASE     = os.path.dirname(os.path.abspath(__file__))
 CSV      = os.path.join(BASE, "vqe_energy_table.csv")
 PNG_DIR  = os.path.join(BASE, "figures", "scatter")
@@ -159,7 +164,8 @@ SPECS = [
          logy=False, parity=False, hline=1.0,
          grid=False, legend_inside=True, tex_compat="1.17",
          tex_width="13.5cm", tex_height="13cm",
-         tex_font=r"\footnotesize", tex_mark_size="2.1pt"),
+         tex_font=r"\footnotesize", tex_mark_size="2.1pt",
+         tex_plus=True),     # + manuscript version: scatter8_speedup_vs_qubits+.tex
     dict(key="scatter9_corrRecovery_vs_speedup", x=SPD, y=CORR,
          xlabel=r"GPU speedup $t_{\mathrm{CPU}}/t_{\mathrm{GPU}}$",
          ylabel=r"Correlation recovery $(E_{\mathrm{VQE}}^{\mathrm{GPU}}-E_{\mathrm{HF}})/E_{\mathrm{VQE}}^{\mathrm{GPU}}$",
@@ -369,6 +375,75 @@ def make_tex(df, present, spec):
           "\\begingroup\n" + header_embed + body + FOOTER_EMBED + "\\endgroup\n")
 
 
+def make_tex_speedup_qubits_plus(df, present, spec):
+    """Manuscript version of the GPU-speedup scatter (scatter8_speedup_vs_qubits+.tex).
+
+    Log y axis with plain-number ticks, molecules offset slightly in x ("dodge"),
+    grey band where the CPU is faster, legend above the plot, body-text fonts.
+    Molecule symbols/colours come from MOL_STYLES (shared with latex_report.py,
+    e.g. the circuit-complexity figure).  Written without a figure environment:
+    the manuscript wraps it with \begin{figure} ... \caption ... \end{figure}.
+    """
+    mols = [m for m in present if m != "Methylene"]
+    n = len(mols)
+    lines = []
+    for i, mol in enumerate(mols):
+        coords = fmt_coords(df[df["Molecule"] == mol], spec["x"], spec["y"])
+        if not coords:
+            continue
+        off = (i - (n - 1) / 2) * 0.06
+        off_s = "0.00" if abs(off) < 1e-9 else f"{off:.2f}"
+        lines.append(f"\\addplot[only marks, dodge={off_s}, {mol_style(mol)}] "
+                     f"coordinates {{{coords}}};\n"
+                     f"\\addlegendentry{{{display(mol, tex=True)}}}\n")
+
+    body = (
+        MOL_STYLES
+        + "\\begingroup\n"
+        "\\pgfplotsset{dodge/.style={x filter/.expression={x+#1}}}\n"
+        "\\begin{tikzpicture}\n"
+        "\\begin{axis}[\n"
+        "  set layers,\n"
+        "  width=\\linewidth,\n"
+        "  height=0.85\\linewidth,\n"
+        "  xlabel={Active-space size (qubits $=2N_o^{(a)}$)},\n"
+        "  ylabel={GPU speedup $t_{\\mathrm{CPU}}/t_{\\mathrm{GPU}}$ (log scale)},\n"
+        "  xmin=5.4, xmax=14.6,\n"
+        "  xtick={6,8,10,12,14},\n"
+        "  ymode=log,\n"
+        "  ymin=0.4, ymax=50,\n"
+        "  ytick={0.5,1,2,5,10,20,50},\n"
+        "  yticklabels={0.5,1,2,5,10,20,50},\n"
+        "  ymajorgrids=true,\n"
+        "  grid style={dotted,gray!35},\n"
+        "  scatter/use mapped color=false,\n"
+        "  tick label style={font=\\normalsize},\n"
+        "  label style={font=\\normalsize},\n"
+        "  legend cell align=left,\n"
+        "  legend columns=3,\n"
+        "  legend style={at={(0.5,1.02)}, anchor=south, draw=none, fill=none,\n"
+        "                font=\\normalsize,\n"
+        "                /tikz/every even column/.append style={column sep=4pt}},\n"
+        "]\n"
+        "% shaded region: CPU faster (speedup < 1)\n"
+        "\\pgfplotsextra{\n"
+        "  \\begin{pgfonlayer}{axis background}\n"
+        "    \\fill[gray!12] (axis cs:5.4,0.4) rectangle (axis cs:14.6,1);\n"
+        "  \\end{pgfonlayer}\n"
+        "}\n"
+        "\\node[anchor=south east, font=\\normalsize, text=gray!70!black] at (axis cs:14.55,1.04) {GPU faster};\n"
+        "\\node[anchor=north east, font=\\normalsize, text=gray!70!black] at (axis cs:14.55,0.96) {CPU faster};\n"
+        "\n"
+        + "".join(lines)
+        + "\\addplot[gray!70!black, dashed, mark=none, line width=0.9pt] coordinates {(5.4,1.0) (14.6,1.0)};\n"
+        "\\addlegendentry{break-even}\n"
+        "\\end{axis}\n"
+        "\\end{tikzpicture}\n"
+        "\\endgroup"
+    )
+    write(os.path.join(TEX_DIR, spec["key"] + "+.tex"), body)
+
+
 def write(path, content):
     with open(path, "w") as fh:
         fh.write(content)
@@ -385,6 +460,8 @@ def main():
     print("\n── TeX (pgfplots) ─────────────────────")
     for spec in SPECS:
         make_tex(df, present, spec)
+        if spec.get("tex_plus"):
+            make_tex_speedup_qubits_plus(df, present, spec)
     print("\n  done.")
 
 

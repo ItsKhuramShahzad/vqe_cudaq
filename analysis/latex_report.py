@@ -302,7 +302,10 @@ def pair_runs(cpu_runs, gpu_runs):
     cpu_map = {r["key"]: r for r in cpu_runs}
     gpu_map = {r["key"]: r for r in gpu_runs}
     pairs   = []
+    canon = set(CANONICAL_AS)
     for key in sorted(set(cpu_map) | set(gpu_map)):
+        if tuple(key[:2]) not in canon:
+            continue
         cr = cpu_map.get(key)
         gr = gpu_map.get(key)
         if not (cr and gr):
@@ -389,9 +392,9 @@ HEADER = r"""\documentclass[border=4pt]{standalone}
 \usepgfplotslibrary{groupplots}
 \pgfplotsset{
   every axis/.append style={
-    tick label style={font=\scriptsize},
-    label style={font=\scriptsize},
-    legend style={font=\scriptsize},
+    tick label style={font=\normalsize},
+    label style={font=\normalsize},
+    legend style={font=\normalsize},
     grid=both, grid style={dotted,gray!30},
   }
 }
@@ -408,15 +411,43 @@ FOOTER = r"""
 # it is safe to include multiple times (append style accumulates).
 HEADER_EMBED = r"""\pgfplotsset{
   every axis/.append style={
-    tick label style={font=\scriptsize},
-    label style={font=\scriptsize},
-    legend style={font=\scriptsize},
+    tick label style={font=\normalsize},
+    label style={font=\normalsize},
+    legend style={font=\normalsize},
     grid=both, grid style={dotted,gray!30},
   }
 }
 """
 
 FOOTER_EMBED = ""
+
+# ── Molecule symbols/colours shared by all per-molecule scatter figures ──────
+# (fig20 circuit complexity here, and the GPU-speedup scatter in scatter_plots.py,
+# which imports this block).  Written at the top of each figure file so that a
+# molecule has the same symbol and colour in every figure, main text and SI.
+MOL_STYLES = r"""%% --- molecule symbols/colours (identical in all molecule figures) ---
+\pgfplotsset{
+  mol Ethylene/.style   ={color=green!50!black,  mark=square*,   mark size=2.4pt, mark options={draw=black, line width=0.2pt}},
+  mol Benzene/.style    ={color=violet,          mark=triangle*, mark size=2.4pt, mark options={draw=black, line width=0.2pt}},
+  mol Naphthalene/.style={color=orange,          mark=diamond*,  mark size=2.4pt, mark options={draw=black, line width=0.2pt}},
+  mol Tetracene/.style  ={color=teal,            mark=pentagon*, mark size=2.4pt, mark options={draw=black, line width=0.2pt}},
+  mol Pentacene/.style  ={color=blue!70!black,   mark=o,         mark size=2.4pt, mark options={line width=0.9pt}},
+  mol NH2/.style        ={color=red!70!black,    mark=square,    mark size=2.4pt, mark options={line width=0.9pt}},
+  mol Methanamide/.style={color=magenta,         mark=triangle,  mark size=2.4pt, mark options={line width=0.9pt}},
+  mol Adenine/.style    ={color=gray!60!black,   mark=diamond,   mark size=2.4pt, mark options={line width=0.9pt}},
+  mol Thymine/.style    ={color=brown,           mark=pentagon,  mark size=2.4pt, mark options={line width=0.9pt}},
+  mol Uracil/.style     ={color=cyan!60!black,   mark=oplus,     mark size=2.4pt, mark options={line width=0.9pt}},
+  mol Cytosine/.style   ={color=purple!60!black, mark=otimes,    mark size=2.4pt, mark options={line width=0.9pt}},
+  mol Guanine/.style    ={color=red!50!yellow,   mark=star,      mark size=2.4pt, mark options={line width=0.9pt}},
+}
+"""
+
+
+def mol_style(mol):
+    """Name of the shared TikZ style of a molecule, e.g. 'mol NH2'."""
+    name = OLD_NAMES.get(mol, mol)
+    return "mol " + ("NH2" if name == "NH2-" else name)
+
 
 # 11 visually distinct TikZ colours
 TIKZ_COLORS = [
@@ -528,7 +559,7 @@ def write_readme(cpu_dir, gpu_dir, outdir, cpu, gpu, molecules, args):
     print(f"    → {readme_path}")
 
 
-def write_both(outdir, basename, figure_body):
+def write_both(outdir, basename, figure_body, embed_header=None, standalone_prefix=""):
     """
     Write two files:
       basename.tex        -- standalone, compilable with pdflatex on its own
@@ -539,12 +570,14 @@ def write_both(outdir, basename, figure_body):
     between HEADER/FOOTER and HEADER_EMBED/FOOTER_EMBED is identical.
     """
     # standalone version
-    standalone = HEADER + figure_body + FOOTER
+    standalone = HEADER + standalone_prefix + figure_body + FOOTER
     path_sa = os.path.join(outdir, f"{basename}.tex")
     write(path_sa, standalone)
 
     # embed version -- strip the standalone document wrapper
-    embed = HEADER_EMBED + figure_body + FOOTER_EMBED
+    if embed_header is None:
+        embed_header = HEADER_EMBED
+    embed = embed_header + figure_body + FOOTER_EMBED
     path_em = os.path.join(outdir, f"{basename}_embed.tex")
     write(path_em, embed)
 
@@ -590,7 +623,7 @@ def export_preamble(outdir):
 #  - Cytosine: bottom-left corner (anchor=south west) -- avoids the
 #              flat, tightly-clustered data that sits at top-right.
 # ──────────────────────────────────────────────────────────────────
-def mol_label_node(mol_name, mol_disp, bold=False, anchor=None, pos=None):
+def mol_label_node(mol_name, mol_disp, bold=False, anchor=None, pos=None, extra=""):
     """
     Returns a LaTeX \node command placing the molecule name label inside the panel.
     Placed AFTER \addplot commands so it renders above bars (correct z-order).
@@ -607,7 +640,7 @@ def mol_label_node(mol_name, mol_disp, bold=False, anchor=None, pos=None):
       center      : anchor='center',     pos='0.5,0.5'
       bottom-left : anchor='south west', pos='0.02,0.02'
     """
-    font_cmd = r"\scriptsize\bfseries" if bold else r"\scriptsize"
+    font_cmd = r"\normalsize\bfseries" if bold else r"\normalsize"
     if anchor is not None and pos is not None:
         # Explicit override — use as given
         pass
@@ -618,7 +651,7 @@ def mol_label_node(mol_name, mol_disp, bold=False, anchor=None, pos=None):
         anchor = "north east"
         pos    = "0.98,0.98"
     return (
-        f"\\node[anchor={anchor}, font={font_cmd}] at "
+        f"\\node[anchor={anchor}, font={font_cmd}{extra}] at "
         f"(rel axis cs:{pos}) {{{mol_disp}}};\n"
     )
 
@@ -979,15 +1012,25 @@ def fig4_speedup_per_config(cpu, gpu, molecules, outdir):
 def fig5_runtime_vs_qubits(cpu, gpu, molecules, outdir):
     print("\n[Fig 5] Runtime vs qubit count …")
     NCOLS = 4
-    nrows = (len(molecules) + NCOLS) // NCOLS
+    panels = []
+    for mol in molecules:
+        pairs = pair_runs(cpu[mol]["runs"], gpu[mol]["runs"])
+        if pairs:
+            panels.append((mol, pairs))
+    nrows = (len(panels) + NCOLS - 1) // NCOLS
 
     blocks = []
-    for panel_idx, mol in enumerate(molecules):
-        col_idx = panel_idx % NCOLS
-        ylabel_opt = "" if col_idx == 0 else "ylabel={}"
-        pairs = pair_runs(cpu[mol]["runs"], gpu[mol]["runs"])
-        if not pairs:
-            continue
+    for panel_idx, (mol, pairs) in enumerate(panels):
+        col_idx, row_idx = panel_idx % NCOLS, panel_idx // NCOLS
+        # legend collected from the first panel (\pgfplotslegendfromname below the grid),
+        # y label only in the first column, x label only in the bottom row
+        opts = []
+        if panel_idx == 0:
+            opts.append("legend to name=runtimelegend, legend columns=2")
+        if col_idx != 0:
+            opts.append("ylabel={}")
+        if row_idx == nrows - 1:
+            opts.append("xlabel={Qubit count}")
         by_q = defaultdict(list)
         for p in pairs:
             by_q[p["qubits"]].append(p)
@@ -995,47 +1038,49 @@ def fig5_runtime_vs_qubits(cpu, gpu, molecules, outdir):
         qvals  = sorted(reps)
         cpu_pts = " ".join(f"({q},{max(reps[q]['rt_cpu'],0.001):.3f})" for q in qvals)
         gpu_pts = " ".join(f"({q},{max(reps[q]['rt_gpu'],0.001):.3f})" for q in qvals)
+        leg_cpu = "\\addlegendentry{Runtime (CPU)}\n" if panel_idx == 0 else ""
+        leg_gpu = "\\addlegendentry{Runtime (GPU)}\n" if panel_idx == 0 else ""
         blocks.append(
             f"% === {mol} ===\n"
-            f"\\nextgroupplot[{ylabel_opt}]\n"
+            f"\\nextgroupplot[{', '.join(opts)}]\n"
             f"\\addplot+[ybar, bar shift=-2pt, fill=blue!60] coordinates {{{cpu_pts}}};\n"
-            f"\\addplot+[ybar, bar shift=+2pt, fill=red!60]  coordinates {{{gpu_pts}}};\n"
+            + leg_cpu
+            + f"\\addplot+[ybar, bar shift=+2pt, fill=red!60]  coordinates {{{gpu_pts}}};\n"
+            + leg_gpu
             + mol_label_node(mol, display(mol), anchor='north west', pos='0.02,0.98') + "\n"
         )
-    blocks.append(
-        r"\nextgroupplot[hide axis, xmin=1, xmax=10, ymin=1, ymax=10, legend style={at={(0.5,0.5)}, anchor=center}]" + "\n"
-        r"\addlegendimage{ybar, bar shift=-2pt, fill=blue!60}" + "\n"
-        r"\addlegendentry{Runtime (CPU)}" + "\n"
-        r"\addlegendimage{ybar, bar shift=+2pt, fill=red!60}" + "\n"
-        r"\addlegendentry{Runtime (GPU)}" + "\n"
-    )
 
     body = (
-        HEADER
-        + r"\begin{figure*}[htbp]" + "\n"
-        + r"\centering\resizebox{1.1\textwidth}{!}{%" + "\n"
+        r"\begin{figure*}[t]" + "\n"
+        + r"\centering\resizebox{\textwidth}{!}{%" + "\n"
         + r"\begin{tikzpicture}" + "\n"
         + r"\begin{groupplot}[" + "\n"
         + f"  group style={{group size={NCOLS} by {nrows},"
-        + r"horizontal sep=1.5cm,vertical sep=1.0cm}," + "\n"
-        + r"  width=0.27\textwidth, height=0.34\textwidth," + "\n"
+        + r"horizontal sep=1.0cm,vertical sep=1.0cm}," + "\n"
+        + r"  width=0.23\textwidth, height=0.28\textwidth," + "\n"
         + r"  ybar, /pgf/bar width=3pt, ymode=log, ymin=1," + "\n"
-        + r"  xtick=data, x tick label style={font=\scriptsize}," + "\n"
-        + r"  tick label style={font=\scriptsize}, label style={font=\scriptsize}," + "\n"
+        + r"  xtick=data, x tick label style={font=\normalsize}," + "\n"
+        + r"  tick label style={font=\normalsize}, label style={font=\normalsize}," + "\n"
         + r"  ymajorgrids=true, grid style={dotted,gray!30}," + "\n"
-        + r"  xlabel={Qubit count}, ylabel={Runtime [s]}," + "\n"
+        + r"  ylabel={Runtime [s]}," + "\n"
         + "]\n\n"
         + "\n".join(blocks)
         + r"\end{groupplot}" + "\n"
         + r"\end{tikzpicture}" + "\n"
-        + r"}\caption{CPU (blue) vs.\ GPU (red) runtime as a function of qubit count. "
-        + r"Log-scale highlights scalability advantage.}" + "\n"
+        + "}\n\n"
+        + r"\vspace{4pt}" + "\n"
+        + r"\pgfplotslegendfromname{runtimelegend}" + "\n"
+        + r"\caption{%CPU (blue) vs.\ GPU (red) runtime as a function of qubit count. "
+        + r"Log-scale highlights scalability advantage." + "\n"
+        + "%\n"
+        + r"The CPU (blue bar) and GPU (red bar) runtime, in seconds (logarithmic scale), "
+        + r"is plotted for each molecule in a different panel, against the number of qubits. "
+        + r"The number of qubits is determined by the number of orbitals $N_o^{(a)}$ in a given " + "\n"
+        + r"active space $(N_e^{(a)},N_o^{(a)})$ constructed from the cc-pVDZ basis set.}" + "\n"
         + r"\label{fig:vqe_cpu_gpu_runtime_vs_qubits}" + "\n"
-        + r"\end{figure*}" + "\n"
-        + FOOTER
+        + r"\end{figure*}"
     )
-    write_both(outdir, "fig5_runtime_vs_qubits", body.replace(HEADER, "").replace(HEADER_SUBCAP, "").replace(FOOTER, "").strip())
-
+    write_both(outdir, "fig5_runtime_vs_qubits", body)
 
 # ══════════════════════════════════════════════════════════════════
 #  FIG 6 -- Speedup vs N_o^(a)  (line + jitter)
@@ -1099,67 +1144,85 @@ def fig6_speedup_vs_norb(cpu, gpu, molecules, outdir):
 # ══════════════════════════════════════════════════════════════════
 
 def fig7_runtime_vs_norb(cpu, gpu, molecules, outdir):
-    print("\n[Fig 7] Runtime vs active orbitals (log line + jitter) …")
+    print("\n[Fig 7] Runtime vs active space (one panel per molecule) …")
     NCOLS = 4
-    nrows = (len(molecules) + NCOLS) // NCOLS
+    default_syms = [sym(ne, no) for ne, no in CANONICAL_AS]
+    panels = []
+    for mol in molecules:
+        pairs = pair_runs(cpu[mol]["runs"], gpu[mol]["runs"])
+        if pairs:
+            panels.append((mol, sorted(pairs, key=lambda p: (p["ne"], p["no"]))))
+    nrows = (len(panels) + NCOLS - 1) // NCOLS
 
     blocks = []
-    for panel_idx, mol in enumerate(molecules):
+    for panel_idx, (mol, pairs) in enumerate(panels):
         col_idx = panel_idx % NCOLS
-        ylabel_opt = "ylabel={Runtime [s]}" if col_idx == 0 else "ylabel={}"
-        pairs = pair_runs(cpu[mol]["runs"], gpu[mol]["runs"])
-        if not pairs:
-            continue
-        pairs.sort(key=lambda p: (p["ne"], p["no"]))
-        sym_list = ",".join(sym(p["ne"], p["no"]) for p in pairs)
-        lbl_list = ",".join(p["label"] for p in pairs)
+        syms = [sym(p["ne"], p["no"]) for p in pairs]
         c_str = " ".join(f"({sym(p['ne'],p['no'])},{p['rt_cpu']:.4f})"
                          for p in pairs if p["rt_cpu"])
         g_str = " ".join(f"({sym(p['ne'],p['no'])},{p['rt_gpu']:.4f})"
                          for p in pairs if p["rt_gpu"])
+        if syms != default_syms:
+            # this molecule has a different set of spaces: its own x axis
+            opts = ("[\n"
+                    + ("  ylabel={Runtime [s]},\n" if col_idx == 0 else "")
+                    + f"  symbolic x coords={{{','.join(syms)}}},\n"
+                    + f"  xticklabels={{{','.join(p['label'] for p in pairs)}}},\n"
+                    + "]")
+        elif panel_idx == 0:
+            opts = "[ylabel={Runtime [s]}, legend to name=ccpvdzlegend]"
+        elif col_idx == 0:
+            opts = "[ylabel={Runtime [s]}]"
+        else:
+            opts = ""
+        leg_cpu = "\\addlegendentry{CPU runtime}\n" if panel_idx == 0 else ""
+        leg_gpu = "\\addlegendentry{GPU runtime}\n" if panel_idx == 0 else ""
         blocks.append(
             f"% === {mol} ===\n"
-            f"\\nextgroupplot[\n  {ylabel_opt},\n"
-            f"  symbolic x coords={{{sym_list}}},\n"
-            f"  xtick=data, xticklabels={{{lbl_list}}},\n"
-            f"  x tick label style={{font=\\tiny, rotate=45, anchor=east}},\n"
-            f"]\n"
+            f"\\nextgroupplot{opts}\n"
             f"\\addplot+[mark=*, blue, thick] coordinates {{{c_str}}};\n"
-            f"\\addplot+[mark=triangle*, red, dashed, thick] coordinates {{{g_str}}};\n"
-            + mol_label_node(mol, display(mol), anchor='north west', pos='0.02,0.98') + "\n"
+            + leg_cpu
+            + f"\\addplot+[mark=triangle*, red, dashed, thick] coordinates {{{g_str}}};\n"
+            + leg_gpu
+            + mol_label_node(mol, display(mol), anchor='north west', pos='0.02,0.98',
+                             extra=", fill=white, inner sep=1pt")
         )
-    blocks.append(r"\nextgroupplot[hide axis, xmin=1, xmax=10, ymin=1, ymax=10]" + "\n"
-                  r"\addlegendimage{mark=*, blue, thick}" + "\n"
-                  r"\addlegendentry{CPU runtime}" + "\n"
-                  r"\addlegendimage{mark=triangle*, red, dashed, thick}" + "\n"
-                  r"\addlegendentry{GPU runtime}" + "\n")
 
     body = (
-        HEADER
-        + r"\begin{figure*}[htbp]" + "\n"
-        + r"\centering\resizebox{1.1\textwidth}{!}{%" + "\n"
+        r"\begin{figure*}[t]" + "\n"
+        + r"\centering" + "\n"
+        + r"\centering\resizebox{\textwidth}{!}{%" + "\n"
+        + "\n"
         + r"\begin{tikzpicture}" + "\n"
         + r"\begin{groupplot}[" + "\n"
-        + f"  group style={{group size={NCOLS} by {nrows},"
-        + r"horizontal sep=1.2cm,vertical sep=1.3cm}," + "\n"
-        + r"  width=0.27\textwidth, height=0.34\textwidth," + "\n"
+        + f"  group style={{group size={NCOLS} by {nrows}, horizontal sep=1.15cm, vertical sep=1.9cm}},\n"
+        + r"  scale only axis," + "\n"
+        + r"  width=3.4cm, height=4.2cm," + "\n"
         + r"  ymode=log," + "\n"
-        + r"  tick label style={font=\scriptsize}, label style={font=\scriptsize}," + "\n"
-        + r"  legend style={font=\scriptsize, at={(0.5,-0.25)},"
-        + r"anchor=north, legend columns=2}," + "\n"
+        + f"  symbolic x coords={{{','.join(default_syms)}}},\n"
+        + r"  xtick=data," + "\n"
+        + "  xticklabels={" + ",".join(f"({ne},{no})" for ne, no in CANONICAL_AS) + "},\n"
+        + r"  x tick label style={rotate=45, anchor=north east, font=\footnotesize, inner sep=1pt}," + "\n"
+        + r"  tick label style={font=\normalsize}," + "\n"
+        + r"  label style={font=\normalsize}," + "\n"
+        + r"  legend style={font=\normalsize, legend columns=2, draw=none," + "\n"
+        + r"                /tikz/every even column/.append style={column sep=10pt}}," + "\n"
+        + r"  grid=both, grid style={dotted,gray!30}," + "\n"
         + "]\n\n"
         + "\n".join(blocks)
+        + "\n"
         + r"\end{groupplot}" + "\n"
         + r"\end{tikzpicture}" + "\n"
-        + r"}\caption{CPU (solid blue) vs.\ GPU (dashed red) runtimes per"
-        + r" active-space configuration $(N_e^{(a)},N_o^{(a)})$ "
-        + r"(cc-pVDZ).}" + "\n"
+        + "}\n"
+        + r"\vspace{4pt}" + "\n"
+        + r"\pgfplotslegendfromname{ccpvdzlegend}" + "\n"
+        + r"\caption{The CPU (solid blue) and GPU (dashed red) runtime, in seconds (logarithmic scale), "
+        + r"is plotted for each molecule in a different panel, against the size of the active space "
+        + r"$(N_e^{(a)},N_o^{(a)})$ constructed from the cc-pVDZ basis set.}" + "\n"
         + r"\label{fig:ccpvdz_runtime_all_molecules}" + "\n"
-        + r"\end{figure*}" + "\n"
-        + FOOTER
+        + r"\end{figure*}"
     )
-    write_both(outdir, "fig7_runtime_vs_norb", body.replace(HEADER, "").replace(HEADER_SUBCAP, "").replace(FOOTER, "").strip())
-
+    write_both(outdir, "fig7_runtime_vs_norb", body, embed_header="")
 
 # ══════════════════════════════════════════════════════════════════
 #  FIG 8 -- Speedup heatmap
@@ -2232,9 +2295,9 @@ HEADER_SUBCAP = r"""\documentclass[border=4pt]{standalone}
 \usepackage{caption}
 \pgfplotsset{
   every axis/.append style={
-    tick label style={font=\scriptsize},
-    label style={font=\scriptsize},
-    legend style={font=\scriptsize},
+    tick label style={font=\normalsize},
+    label style={font=\normalsize},
+    legend style={font=\normalsize},
     grid=both, grid style={dotted,gray!30},
   }
 }
@@ -2683,65 +2746,138 @@ def fig15_performance_summary(cpu, gpu, molecules, outdir):
     # ── Split embed variants: (a,b) and (c,d) as two separate figures ──
     # Same panels/colours as the combined figure, each in its own figure*
     # with a focused caption. Only the embeddable (\input) form is written.
-    def _comment_subcaptions(block):
-        """LaTeX-comment (%) every sub-figure \\caption{...} so only the main
-        figure caption renders. Brace-matched, so multi-line captions are
-        fully commented and easy to re-enable."""
-        out, in_cap, depth = [], False, 0
-        for ln in block.split("\n"):
-            if not in_cap and ln.lstrip().startswith(r"\caption{"):
-                in_cap, depth = True, 0
-            if in_cap:
-                depth += ln.count("{") - ln.count("}")
-                out.append("% " + ln)
-                if depth <= 0:
-                    in_cap = False
-            else:
-                out.append(ln)
-        return "\n".join(out)
+    # ── Split figures used in the manuscript: (a,b) in the main text, (c,d) in the SI ──
+    # Both panels of a figure share one plot style (scale only axis -> equal panel
+    # sizes); every text element is \normalsize; sub-panel labels come from \caption{}.
+    mol_axis = ",".join(f"{{{m}}}" for m in mol_labels)
 
-    def _split_figure(panels, cap_body, label):
+    def ascmark_plots(as_lists, val_lists, fmt=".5f"):
+        by_as = defaultdict(list)
+        for m, mol_as, mol_vals in zip(mol_labels, as_lists, val_lists):
+            for cfg, v in zip(mol_as, mol_vals):
+                by_as[cfg].append(f"({{{m}}},{v:{fmt}})")
+        return "".join(
+            f"\\addplot[ascmark={as_color_map[cfg]}] coordinates {{{' '.join(by_as[cfg])}}};\n"
+            for cfg in all_as_configs if cfg in by_as)
+
+    color_caption = (
+        "Each dot represents one active-space configuration, with colors\n"
+        "assigned as follows: red = (2, 3), orange = (2, 4), yellow-green = (4, 3), green = (4, 4),\n"
+        "emerald green = (4, 5), cyan = (6, 4), blue = (6, 5), indigo = (6, 6), and violet = (6, 7).}\n")
+
+    def style_block(name, legend_line, ascmark_extra):
         return (
-            as_color_defs
-            + r"\begin{figure*}[htbp]" + "\n" + r"\centering" + "\n"
-            + r"\captionsetup[subfigure]{labelformat=parens, labelsep=space,"
-            + r" font=small}" + "\n\n"
-            + _comment_subcaptions(panels) + "\n"
-            + cap_body + "\n"
-            + r"\label{" + label + r"}" + "\n"
-            + r"\end{figure*}" + "\n"
-        )
+            r"\pgfplotsset{" + "\n"
+            f"  {name}/.style={{\n"
+            r"    scale only axis," + "\n"
+            r"    width=0.78\linewidth, height=0.62\linewidth," + "\n"
+            f"    symbolic x coords={{{mol_axis}}},\n"
+            r"    enlarge x limits=0.06," + "\n"
+            r"    xtick=data," + "\n"
+            r"    x tick label style={rotate=45, anchor=north east, font=\normalsize}," + "\n"
+            r"    tick label style={font=\normalsize}," + "\n"
+            r"    label style={font=\normalsize}," + "\n"
+            + legend_line
+            + r"    ymajorgrids=true, grid style={dotted,gray!30}," + "\n"
+            r"  }," + "\n"
+            r"  ascmark/.style={only marks, mark=*, mark size=2.2pt, color=#1, fill=#1," + "\n"
+            r"                  fill opacity=0.70, draw opacity=0.90, forget plot" + ascmark_extra + "},\n"
+            r"}" + "\n\n")
 
-    cap_ab = (
-        r"\caption{GPU-acceleration performance (part~1)."
-        + r" (a)~GPU speedup (one dot per active-space configuration)"
-        + r" of $t_{\mathrm{CPU}}/t_{\mathrm{GPU}}$ across all"
-        + r" configurations per molecule."
-        + r" (b)~CPU--GPU numerical agreement distribution:"
-        + r" $|\Delta E_{\mathrm{GPU-CPU}}|$ [mHa] across all configurations;"
-        + r" dashed red line marks chemical accuracy (1.6\,mHa)."
-        + r" Each dot is one active-space configuration, coloured on a"
-        + r" red$\to$violet scale by active-space size (smallest $(2,3)$ red"
-        + r" $\to$ largest $(6,7)$ violet).}"
-    )
-    cap_cd = (
-        r"\caption{GPU-acceleration performance (part~2)."
-        + r" (c)~Maximum VQE improvement over HF:"
-        + r" $|E_{\mathrm{VQE}}-E_{\mathrm{HF}}|$ at the active-space config"
-        + r" capturing the most correlation energy per molecule (taller = better)."
-        + r" (d)~Relative VQE improvement over HF (one dot per configuration,"
-        + r" min/max whiskers): $(E_{\mathrm{VQE}}^{\mathrm{GPU}}-E_{\mathrm{HF}})"
-        + r"/E_{\mathrm{VQE}}^{\mathrm{GPU}}$ across all configurations per molecule."
-        + r" In panel~(d) each dot is one active-space configuration, coloured on a"
-        + r" red$\to$violet scale by active-space size (smallest $(2,3)$ red $\to$"
-        + r" largest $(6,7)$ violet).}"
-    )
-    write(os.path.join(outdir, "fig15_performance_summary_embed_a_b.tex"),
-          HEADER_EMBED + _split_figure(panel_a + panel_b, cap_ab,
-                                       "fig:performance_summary_ab") + FOOTER_EMBED)
-    write(os.path.join(outdir, "fig15_performance_summary_embed_c_d.tex"),
-          HEADER_EMBED + _split_figure(panel_c + panel_d, cap_cd,
-                                       "fig:performance_summary_cd") + FOOTER_EMBED)
+    def subfig(axis_opts, plots):
+        return (
+            r"\begin{subfigure}[b]{0.49\textwidth}" + "\n"
+            r"\centering" + "\n"
+            r"\begin{tikzpicture}" + "\n"
+            r"\begin{axis}[" + "\n"
+            + axis_opts + "]\n"
+            + plots
+            + r"\end{axis}" + "\n"
+            r"\end{tikzpicture}" + "\n"
+            r"\caption{}" + "\n")
+
+    def ab_number(v, nd):
+        """Axis limit as written in the manuscript: 40.55, 2.0 (trailing zeros dropped)."""
+        t = f"{v:.{nd}f}".rstrip("0")
+        return t + "0" if t.endswith(".") else t
+
+    first, last = mol_labels[0], mol_labels[-1]
+    sub_a = subfig(
+        "  perfsummary,\n"
+        r"  ylabel={GPU speedup ($t_{\mathrm{CPU}}/t_{\mathrm{GPU}}$)}," + "\n"
+        f"  ymin={ymin_a}, ymax={ab_number(ymax_a, 2)},\n",
+        ascmark_plots(sp_as, sp_all))
+    sub_b = subfig(
+        "  perfsummary,\n"
+        r"  ylabel={$|E_{\mathrm{VQE}}^{\mathrm{GPU}} - E_{\mathrm{VQE}}^{\mathrm{CPU}}|$ [mHa]}," + "\n"
+        f"  ymin={ymin_b}, ymax={ab_number(ymax_b, 4)},\n",
+        ascmark_plots(dE_as_b, dE_all_b)
+        + f"\\addplot[red, dashed, line width=1.1pt, mark=none] coordinates {{({{{first}}},1.6) ({{{last}}},1.6)}};\n"
+        + r"\node[anchor=east, font=\normalsize, text=red!80!black, fill=white, inner sep=1pt] "
+          r"at (rel axis cs:0.99,0.88) {chem.\ acc.\ 1.6\,mHa};" + "\n"
+        + f"\\addplot[gray!50, thin, mark=none] coordinates {{({{{first}}},0) ({{{last}}},0)}};\n")
+    fig_ab = (
+        as_color_defs
+        + r"\begin{figure*}[htbp]" + "\n"
+        r"\centering" + "\n"
+        r"\captionsetup[subfigure]{labelformat=parens, labelsep=space, font=normalsize}" + "\n"
+        + style_block("perfsummary", "", "")
+        + sub_a + r"\end{subfigure}\hfill" + "\n"
+        + sub_b + r"\end{subfigure}" + "\n\n"
+        + r"\caption{(a)~GPU speedup ($t_{\mathrm{CPU}}/t_{\mathrm{GPU}}$) across all target active "
+          r"spaces for all molecules (one colored dot per active-space configuration for each molecule). "
+          r"(b)~Energy difference between GPU and CPU VQE calculations: "
+          r"$\left|\Delta E_{\mathrm{VQE}}^{\mathrm{GPU-CPU}}\right|$ [mHa] across all target active "
+          r"spaces for all molecules (one colored dot per active-space configuration for each molecule); "
+          r"the dashed red line marks chemical accuracy (1.6\,mHa)." + "\n"
+        + color_caption
+        + r"\label{fig:performance_summary_ab}" + "\n"
+        r"\end{figure*}")
+
+    ymax_c = math.ceil(max(max(dE_vc_hf), max(dE_vg_hf)) * 1.05 / 10.0) * 10
+    sub_c = subfig(
+        "  corrsummary,\n"
+        "  ybar, bar width=5pt,\n"
+        r"  ylabel={$|E_{\mathrm{VQE}} - E_{\mathrm{HF}}|$ [mHa]}," + "\n"
+        f"  ymin=0, ymax={ymax_c},\n"
+        r"  legend style={at={(0.98,0.98)}, anchor=north east, legend columns=1}," + "\n",
+        r"\addplot[fill=blue!60, draw=blue!80] coordinates {" + pts(dE_vc_hf) + "};\n"
+        + r"\addplot[fill=red!55,  draw=red!80]  coordinates {" + pts(dE_vg_hf) + "};\n"
+        + r"\legend{CPU, GPU}" + "\n")
+    sub_d = subfig(
+        "  corrsummary,\n"
+        r"  ylabel={$(E_{\mathrm{VQE}}^{\mathrm{GPU}} - E_{\mathrm{HF}})\,/\,E_{\mathrm{VQE}}^{\mathrm{GPU}}\;(\times10^{-4})$}," + "\n"
+        r"  scaled y ticks=false," + "\n"
+        f"  ymin={ymin_d:.9f}, ymax={ymax_d:.9f},\n"
+        r"  error bars/y dir=both," + "\n"
+        r"  error bars/y explicit," + "\n"
+        r"  error bars/error bar style={line width=0.8pt, orange!80!black}," + "\n"
+        r"  error bars/error mark options={" + "\n"
+        r"    line width=0.8pt, mark size=3pt, rotate=90, orange!80!black}," + "\n",
+        f"\\addplot+[only marks, mark=none, orange!80!black, forget plot] plot coordinates {{{relhf_whisker_coords}}};\n"
+        + ascmark_plots(relhf_as, relhf_all_s)
+        + f"\\addplot[gray!50, thin, mark=none] coordinates {{({{{first}}},0) ({{{last}}},0)}};\n")
+    fig_cd = (
+        as_color_defs
+        + r"\begin{figure*}[t]" + "\n"
+        r"\centering" + "\n"
+        r"\captionsetup[subfigure]{labelformat=parens, labelsep=space, font=normalsize}" + "\n"
+        + style_block("corrsummary", r"    legend style={font=\normalsize}," + "\n",
+                      ",\n                  error bars/y dir=none")
+        + sub_c + r"\end{subfigure}\hfill" + "\n"
+        + sub_d + r"\end{subfigure}" + "\n\n"
+        + r"\caption{(a)~Correlation energy captured by VQE, $|E_{\mathrm{VQE}}-E_{\mathrm{HF}}|$ [mHa], "
+          r"on CPU and GPU: largest value over the active spaces of each molecule (in practice the (6,7) space)." + "\n"
+        + r"(b)~VQE correlation energy relative to the total VQE energy, "
+          r"$\left|E_{\mathrm{VQE}}^{\mathrm{GPU}}-E_{\mathrm{HF}}\right|/\left|E_{\mathrm{VQE}}^{\mathrm{GPU}}\right|$ "
+          r"($\times10^{-4}$), for all active spaces of each molecule (one dot per configuration; "
+          r"whiskers span the minimum and maximum)." + "\n"
+        + color_caption
+        + r"\label{fig:performance_summary_cd}" + "\n"
+        r"\end{figure*}")
+
+    write(os.path.join(outdir, "fig15_performance_summary_embed_a_b.tex"), fig_ab)
+    write(os.path.join(outdir, "fig15_performance_summary_embed_c_d.tex"), fig_cd)
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -2990,46 +3126,38 @@ def fig23_speedup_histogram(cpu, gpu, molecules, outdir):
               + f" ({edges[-1]:.0f},0)")
 
     xtick = ",".join(str(int(x)) for x in np.arange(0, hi + 1, 5))
-    ytop  = ymax_c * 1.18
-    yline = ymax_c * 1.08
+    ytop  = int(math.ceil(ymax_c * 1.1 / 10.0) * 10)      # 53 -> 60: room for the label
+    n_mol = sum(1 for mol in molecules if pair_runs(cpu[mol]["runs"], gpu[mol]["runs"]))
 
+    # Column-wide figure, as used in the main text (fig:distribution_GPU_speedup).
     body = (
-        HEADER
-        + r"\begin{figure*}[htbp]" + "\n"
+        r"\begin{figure}[t]" + "\n"
         + r"\centering" + "\n"
         + r"\begin{tikzpicture}" + "\n"
         + r"\begin{axis}[" + "\n"
-        + r"  width=14cm, height=7.8cm," + "\n"
+        + r"  width=\columnwidth, height=0.72\columnwidth," + "\n"
         + r"  xlabel={GPU speedup ($t_{\mathrm{CPU}}/t_{\mathrm{GPU}}$)}," + "\n"
         + r"  ylabel={Occurrence}," + "\n"
-        + f"  xmin=0, xmax={hi:.0f}, ymin=0, ymax={ytop:.2f}," + "\n"
+        + f"  xmin=0, xmax={hi:.0f}, ymin=0, ymax={ytop}," + "\n"
         + f"  xtick={{{xtick}}}," + "\n"
         + r"  ymajorgrids=true, grid style={dotted,gray!30}," + "\n"
-        + r"  tick label style={font=\small}, label style={font=\small}," + "\n"
+        + r"  tick label style={font=\normalsize}, label style={font=\normalsize}," + "\n"
         + r"  axis on top," + "\n"
         + r"]" + "\n"
         + r"\addplot[ybar interval, fill=blue!55, draw=black!70,"
         + r" fill opacity=0.85] coordinates {" + coords + "};\n"
-        + f"\\draw[red, thick, dashed] (axis cs:{med:.4f},0) --"
-        + f" (axis cs:{med:.4f},{yline:.2f});\n"
+        + f"\\draw[red, thick, dashed] (axis cs:{med:.4f},0) -- (axis cs:{med:.4f},{ytop});\n"
+        + f"\\node[anchor=west, font=\\normalsize, text=red] at (axis cs:{med + 0.55:.1f},{ytop - 4}) {{median}};\n"
         + r"\end{axis}" + "\n"
         + r"\end{tikzpicture}" + "\n"
-        + r"\caption{Distribution of GPU speedup $t_{\mathrm{CPU}}/t_{\mathrm{GPU}}$"
-        + r" pooled over all " + str(n) + r" (molecule, active-space"
-        + r" configuration) data points (cc-pVDZ). Bin width $2\times$;"
-        + r" the dashed red line marks the median"
-        + f" (${med:.1f}\\times$; mean ${mean:.1f}\\times$). Most configurations cluster at modest"
-        + r" speedups, while a tail of large active spaces reaches"
-        + f" ${vmax:.0f}\\times$. This single panel summarises the"
-        + r" per-molecule runtime comparisons"
-        + r" (Figs.~\ref{fig:speedup_all_No_a},"
-        + r"~\ref{fig:ccpvdz_runtime_all_molecules}).}" + "\n"
-        + r"\label{fig:speedup_histogram}" + "\n"
-        + r"\end{figure*}" + "\n"
-        + FOOTER
+        + r"\caption{Distribution of the GPU speedup $t_{\mathrm{CPU}}/t_{\mathrm{GPU}}$ over all "
+        + f"{n} molecular instances ({n_mol} molecules $\\times$ {len(CANONICAL_AS)} active-space "
+        + f"configurations). Bin width {BIN_W:.0f}. The dashed red line marks the median speedup "
+        + f"(${med:.1f}\\times$); the mean is ${mean:.1f}\\times$.}}" + "\n"
+        + r"\label{fig:distribution_GPU_speedup}" + "\n"
+        + r"\end{figure}"
     )
-    write_both(outdir, "fig23_speedup_histogram",
-               body.replace(HEADER, "").replace(HEADER_SUBCAP, "").replace(FOOTER, "").strip())
+    write_both(outdir, "fig23_speedup_histogram", body, embed_header="")
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -3047,6 +3175,101 @@ def fig23_speedup_histogram(cpu, gpu, molecules, outdir):
 #  line at 1.6 mHa. Writes ONE pair of files
 #  (fig24_vqe_casci_accuracy{,_embed}.tex) -> drop-in \input.
 # ══════════════════════════════════════════════════════════════════
+
+def fmt_lim(v, nd=4):
+    """Axis limit with trailing zeros dropped (0, 1.92, 0.8, 4714.3886)."""
+    if isinstance(v, int):
+        return str(v)
+    t = f"{v:.{nd}f}".rstrip("0")
+    return t + "0" if t.endswith(".") else t
+
+
+def accuracy_bars(mol_labels, gap_cpu, gap_gpu, *, figure_env, ylabel, ymin, ymax,
+                  log, caption_lines, label):
+    """CPU/GPU bar pair per molecule with a dashed chemical-accuracy line
+    (layout of the manuscript's VQE-CASCI and VQE-CCSD accuracy figures)."""
+    begin = r"\begin{figure*}[t]" if figure_env == "figure*" else r"\begin{figure}[H]"
+    axis_rows = "\n".join(
+        "        " + ",".join(f"{{{m}}}" for m in mol_labels[i:i + 3])
+        + ("," if i + 3 < len(mol_labels) else "")
+        for i in range(0, len(mol_labels), 3))
+
+    def bars(fill, draw, vals, name):
+        rows = "\n".join(f"    ({{{m}}},{v:.6f})" for m, v in zip(mol_labels, vals))
+        return (r"\addplot[" + "\n"
+                f"    fill={fill},\n"
+                f"    draw={draw}\n"
+                "] coordinates {\n"
+                + rows + "\n"
+                "};\n"
+                f"\\addlegendentry{{{name}}}\n")
+
+    return (
+        begin + "\n"
+        r"\centering" + "\n"
+        r"\begin{tikzpicture}" + "\n"
+        r"\begin{axis}[" + "\n"
+        r"    ybar," + "\n"
+        r"    bar width=7pt," + "\n"
+        r"    width=0.78\textwidth," + "\n"
+        r"    height=7.5cm," + "\n"
+        r"    enlarge x limits=0.06," + "\n"
+        r"    symbolic x coords={" + "\n"
+        + axis_rows + "\n"
+        r"    }," + "\n"
+        r"    xtick=data," + "\n"
+        r"    x tick label style={" + "\n"
+        r"        rotate=45," + "\n"
+        r"        anchor=north east," + "\n"
+        r"        font=\small" + "\n"
+        r"    }," + "\n"
+        r"    ymajorgrids=true," + "\n"
+        r"    grid style={dotted,gray!40}," + "\n"
+        + (r"    ymode=log," + "\n" if log else "")
+        + f"    ylabel={{{ylabel}}},\n"
+        f"    ymin={fmt_lim(ymin)},\n"
+        f"    ymax={fmt_lim(ymax)},\n"
+        r"    tick label style={font=\small}," + "\n"
+        r"    label style={font=\small}," + "\n"
+        r"    legend style={" + "\n"
+        r"        at={(0.5,1.02)}," + "\n"
+        r"        anchor=south," + "\n"
+        r"        legend columns=3," + "\n"
+        r"        font=\small," + "\n"
+        r"        draw=none," + "\n"
+        r"        fill=none," + "\n"
+        r"        column sep=6pt" + "\n"
+        r"    }," + "\n"
+        "]\n"
+        + ("\n" if log else "")
+        + bars("blue!60", "blue!80", gap_cpu, "CPU") + "\n"
+        + bars("red!55", "red!80", gap_gpu, "GPU") + "\n"
+        r"\addlegendimage{" + "\n"
+        r"    red!80!black," + "\n"
+        r"    dashed," + "\n"
+        r"    line width=1pt" + "\n"
+        "}\n"
+        r"\addlegendentry{Chemical accuracy}" + "\n\n"
+        r"\pgfplotsextra{%" + "\n"
+        r"    \draw[" + "\n"
+        r"        red!80!black," + "\n"
+        r"        dashed," + "\n"
+        r"        line width=1pt" + "\n"
+        r"    ]" + "\n"
+        f"    ({{rel axis cs:0,0}}|-{{axis cs:{{{mol_labels[0]}}},1.60}})\n"
+        r"    --" + "\n"
+        f"    ({{rel axis cs:1,0}}|-{{axis cs:{{{mol_labels[0]}}},1.60}});\n"
+        "}\n\n"
+        r"\end{axis}" + "\n"
+        r"\end{tikzpicture}" + "\n\n"
+        r"\caption{" + "\n"
+        + "\n".join(caption_lines) + "\n"
+        "}\n"
+        + ("\n" if log else "")
+        + f"\\label{{{label}}}\n"
+        + (r"\end{figure*}" if figure_env == "figure*" else r"\end{figure}")
+    )
+
 
 def fig24_vqe_casci_accuracy(cpu, gpu, molecules, outdir):
     """
@@ -3146,56 +3369,22 @@ def fig24_vqe_casci_accuracy(cpu, gpu, molecules, outdir):
         r"}%" + "\n"
     )
 
-    body = (
-        HEADER
-        + r"\begin{figure*}[htbp]" + "\n"
-        + r"\centering\resizebox{\textwidth}{!}{%" + "\n"
-        + r"\begin{tikzpicture}" + "\n"
-        + r"\begin{axis}[" + "\n"
-        + r"  ybar, /pgf/bar width=6pt," + "\n"
-        + r"  width=\textwidth, height=0.42\textwidth," + "\n"
-        + r"  enlarge x limits=0.05," + "\n"
-        + f"  symbolic x coords={{{sym_list}}}," + "\n"
-        + r"  xtick=data," + "\n"
-        + r"  x tick label style={rotate=45, anchor=east, font=\small}," + "\n"
-        + r"  ymajorgrids=true, grid style={dotted,gray!30}," + "\n"
-        + r"  ylabel={$|E_{\mathrm{VQE}} - E_{\mathrm{CASCI}}|$ [mHa]}," + "\n"
-        + f"  ymin=0, ymax={ymax_v:.4f}," + "\n"
-        + r"  tick label style={font=\small}, label style={font=\small}," + "\n"
-        + r"  legend style={at={(0.99,0.99)}, anchor=north east,"
-        + r" legend columns=1, font=\small}," + "\n"
-        + r"]" + "\n"
-        + r"\addplot[fill=blue!60, draw=blue!80] coordinates {" + pts(gap_cpu) + "};\n"
-        + r"\addlegendentry{$|E_{\mathrm{VQE}}^{\mathrm{CPU}}-E_{\mathrm{CASCI}}|$}" + "\n"
-        + r"\addplot[fill=red!55,  draw=red!80]  coordinates {" + pts(gap_gpu) + "};\n"
-        + r"\addlegendentry{$|E_{\mathrm{VQE}}^{\mathrm{GPU}}-E_{\mathrm{CASCI}}|$}" + "\n"
-        + r"\addlegendimage{orange!80!black, dashed, line width=1pt}" + "\n"
-        + r"\addlegendentry{Chem.\ accuracy (1.6\,mHa)}" + "\n"
-        + chem_line
-        + r"\end{axis}" + "\n"
-        + r"\end{tikzpicture}" + "\n"
-        + r"}" + "\n"
-        + r"\caption{" + stat_word + r" VQE accuracy relative to the exact"
-        + r" active-space reference (CASCI) per molecule:"
-        + r" $|E_{\mathrm{VQE}}-E_{\mathrm{CASCI}}|$ [mHa] for CPU (blue) and"
-        + r" GPU (red), taken as the " + STAT + r" over all active-space"
-        + r" configurations $(N_e^{(a)},N_o^{(a)})$. CASCI is the exact"
-        + r" diagonalisation of the same active-space Hamiltonian solved by"
-        + r" VQE, so this gap measures the genuine VQE ansatz/optimiser error"
-        + r" with active-space truncation removed --- unlike"
-        + r" $|E_{\mathrm{VQE}}-E_{\mathrm{CCSD}}|$"
-        + r" (Fig.~\ref{fig:accuracy_summary}a), which is dominated by"
-        + r" correlation outside the active space. The dashed orange line"
-        + r" marks chemical accuracy ($1.6\,\mathrm{mHa}\approx"
-        + r" 1\,\mathrm{kcal/mol}$); bars far below it confirm VQE reproduces"
-        + r" the exact active-space energy on both backends, with CPU and GPU"
-        + r" in close agreement.}" + "\n"
-        + r"\label{fig:vqe_casci_accuracy}" + "\n"
-        + r"\end{figure*}" + "\n"
-        + FOOTER
-    )
-    write_both(outdir, "fig24_vqe_casci_accuracy",
-               body.replace(HEADER, "").replace(HEADER_SUBCAP, "").replace(FOOTER, "").strip())
+    body = accuracy_bars(
+        mol_labels, gap_cpu, gap_gpu, figure_env="figure",
+        ylabel=r"$|E_{\mathrm{VQE}}-E_{\mathrm{CASCI}}|$ [mHa]",
+        ymin=0, ymax=ymax_v, log=False,
+        caption_lines=[
+            "Worst-case VQE--CASCI energy deviation across",
+            "active-space configurations for each molecule (mHa),",
+            "on CPU (blue) and GPU (red).",
+            "CASCI solves the same active-space Hamiltonian as VQE,",
+            "so this difference measures VQE ansatz and optimization",
+            "error rather than correlation excluded from the active",
+            "space. The dashed line indicates chemical accuracy",
+            r"(1.6\,mHa).",
+        ],
+        label="fig:vqe_casci_accuracy")
+    write_both(outdir, "fig24_vqe_casci_accuracy", body, embed_header="")
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -3305,59 +3494,21 @@ def fig25_vqe_ccsd_accuracy(cpu, gpu, molecules, outdir):
         r"}%" + "\n"
     )
 
-    body = (
-        HEADER
-        + r"\begin{figure*}[htbp]" + "\n"
-        + r"\centering\resizebox{\textwidth}{!}{%" + "\n"
-        + r"\begin{tikzpicture}" + "\n"
-        + r"\begin{axis}[" + "\n"
-        + r"  ybar, /pgf/bar width=6pt," + "\n"
-        + r"  width=\textwidth, height=0.42\textwidth," + "\n"
-        + r"  enlarge x limits=0.05," + "\n"
-        + f"  symbolic x coords={{{sym_list}}}," + "\n"
-        + r"  xtick=data," + "\n"
-        + r"  x tick label style={rotate=45, anchor=east, font=\small}," + "\n"
-        + r"  ymajorgrids=true, grid style={dotted,gray!30}," + "\n"
-        + r"  ymode=log," + "\n"
-        + r"  ylabel={$|E_{\mathrm{VQE}} - E_{\mathrm{CCSD}}|$ [mHa]}," + "\n"
-        + f"  ymin={ymin_v:.4f}, ymax={ymax_v:.4f}," + "\n"
-        + r"  tick label style={font=\small}, label style={font=\small}," + "\n"
-        + r"  legend style={at={(0.99,0.99)}, anchor=north east,"
-        + r" legend columns=1, font=\small}," + "\n"
-        + r"]" + "\n"
-        + r"\addplot[fill=blue!60, draw=blue!80] coordinates {" + pts(gap_cpu) + "};\n"
-        + r"\addlegendentry{$|E_{\mathrm{VQE}}^{\mathrm{CPU}}-E_{\mathrm{CCSD}}|$}" + "\n"
-        + r"\addplot[fill=red!55,  draw=red!80]  coordinates {" + pts(gap_gpu) + "};\n"
-        + r"\addlegendentry{$|E_{\mathrm{VQE}}^{\mathrm{GPU}}-E_{\mathrm{CCSD}}|$}" + "\n"
-        + r"\addlegendimage{orange!80!black, dashed, line width=1pt}" + "\n"
-        + r"\addlegendentry{Chem.\ accuracy (1.6\,mHa)}" + "\n"
-        + chem_line
-        + r"\end{axis}" + "\n"
-        + r"\end{tikzpicture}" + "\n"
-        + r"}" + "\n"
-        + r"\caption{" + stat_word + r" residual of VQE relative to the"
-        + r" full-system CCSD reference per molecule:"
-        + r" $|E_{\mathrm{VQE}}-E_{\mathrm{CCSD}}|$ [mHa] for CPU (blue) and"
-        + r" GPU (red), taken as the " + STAT + r" over all active-space"
-        + r" configurations $(N_e^{(a)},N_o^{(a)})$ (log scale)."
-        + r" Unlike Fig.~\ref{fig:vqe_casci_accuracy} (vs CASCI), CCSD"
-        + r" correlates the \emph{entire} cc-pVDZ system whereas VQE"
-        + r" correlates only the active space, so these residuals are"
-        + r" dominated by active-space \emph{truncation} (correlation lying"
-        + r" outside the active space), not by VQE error --- hence bars two"
-        + r" to three orders of magnitude above the chemical-accuracy line"
-        + r" even though VQE reproduces the exact active-space energy"
-        + r" (Fig.~\ref{fig:vqe_casci_accuracy}). This panel therefore"
-        + r" measures how much of the total correlation the chosen active"
-        + r" spaces capture, and is best read alongside the correlation-"
-        + r"recovery figures (Figs.~\ref{fig:correlation_recovery},"
-        + r"~\ref{fig:correlation_recovery_log}).}" + "\n"
-        + r"\label{fig:vqe_ccsd_accuracy}" + "\n"
-        + r"\end{figure*}" + "\n"
-        + FOOTER
-    )
-    write_both(outdir, "fig25_vqe_ccsd_accuracy",
-               body.replace(HEADER, "").replace(HEADER_SUBCAP, "").replace(FOOTER, "").strip())
+    body = accuracy_bars(
+        mol_labels, gap_cpu, gap_gpu, figure_env="figure*",
+        ylabel=r"$|E_{\mathrm{VQE}}-E_{\mathrm{CCSD}}|$ [mHa]",
+        ymin=ymin_v, ymax=ymax_v, log=True,
+        caption_lines=[
+            "Best-case VQE--CCSD energy deviation across",
+            "active-space configurations for each molecule (mHa),",
+            "on CPU (blue) and GPU (red); logarithmic scale.",
+            "CCSD correlates the full cc-pVDZ system whereas",
+            "VQE correlates only the active space.",
+            "The dashed line indicates chemical accuracy",
+            r"(1.6\,mHa).",
+        ],
+        label="fig:vqe_ccsd_accuracy")
+    write_both(outdir, "fig25_vqe_ccsd_accuracy", body, embed_header="")
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -3377,7 +3528,7 @@ def fig17_convergence_curves(cpu, gpu, molecules, outdir):
     """
     print("\n[Fig 17] VQE convergence curves (energy vs iteration) …")
     NCOLS = 4
-    nrows = (len(molecules) + NCOLS - 1) // NCOLS + 1
+    nrows = (len(molecules) + NCOLS - 1) // NCOLS
 
     PREF_NE, PREF_NO = 6, 7
 
@@ -3440,13 +3591,14 @@ def fig17_convergence_curves(cpu, gpu, molecules, outdir):
             f"  ymin={ymin_v:.6f}, ymax={ymax_v:.6f},\n"
             f"  scaled y ticks=false,\n"
             f"  {ylabel_17}\n"
-            f"  y tick label style={{/pgf/number format/fixed, /pgf/number format/precision=3, font=\\tiny}},\n"
+            f"  y tick label style={{/pgf/number format/fixed, /pgf/number format/precision=4, font=\\normalsize}},\n"
             f"]\n"
             + ccsd_line
             + f"\\addplot[blue, thick, mark=none] coordinates {{{c_coords}}};\n"
             + (f"\\addplot[red, dashed, thick, mark=none] coordinates {{{g_coords}}};\n"
                if g_coords else "")
-            + mol_label_node(mol, f"{display(mol)} {label_str}", bold=True)
+            + (mol_label_node(mol, display(mol), bold=True, anchor="south west", pos="0.15,0.81")
+               if mol == "Cytosine" else mol_label_node(mol, display(mol), bold=True))
             + "\n"
         )
 
@@ -3454,46 +3606,34 @@ def fig17_convergence_curves(cpu, gpu, molecules, outdir):
         print("  SKIP -- no convergence data found.")
         return
 
-    blocks.append(
-        r"\nextgroupplot[hide axis, xmin=1, xmax=10, ymin=1, ymax=10, legend style={at={(0.5,0.5)},anchor=center,"
-        r"legend columns=1,font=\small,row sep=3pt}]" + "\n"
-        r"\addlegendimage{blue, thick, mark=none}" + "\n"
-        r"\addlegendentry{VQE (CPU)}" + "\n"
-        r"\addlegendimage{red, dashed, thick, mark=none}" + "\n"
-        r"\addlegendentry{VQE (GPU)}" + "\n"
-        r"\addlegendimage{green!60!black, dotted, line width=1.3pt}" + "\n"
-        r"\addlegendentry{$E_{\mathrm{CCSD}}$ target}" + "\n"
-    )
-
     body = (
-        HEADER
-        + r"\begin{figure*}[htbp]" + "\n"
-        + r"\centering\resizebox{1.1\textwidth}{!}{%" + "\n"
+        r"\begin{figure*}[htbp]" + "\n"
+        + r"\centering\resizebox{1.0\textwidth}{!}{%" + "\n"
         + r"\begin{tikzpicture}" + "\n"
         + r"\begin{groupplot}[" + "\n"
         + f"  group style={{group size={NCOLS} by {nrows},"
         + r"horizontal sep=1.8cm,vertical sep=1.6cm}," + "\n"
         + r"  width=0.27\textwidth, height=0.30\textwidth," + "\n"
-        + r"  tick label style={font=\scriptsize}," + "\n"
-        + r"  label style={font=\scriptsize}," + "\n"
+        + r"  tick label style={font=\normalsize}," + "\n"
+        + r"  label style={font=\normalsize}," + "\n"
         + r"  ymajorgrids=true, grid style={dotted,gray!30}," + "\n"
         + "]\n\n"
         + "\n".join(blocks)
         + r"\end{groupplot}" + "\n"
         + r"\end{tikzpicture}" + "\n"
         + r"}" + "\n"
-        + r"\caption{VQE optimisation convergence curves for each molecule"
-        + r" (preferred $(N_e^{(a)},N_o^{(a)})=(6,7)$, fallback to config"
-        + r" with most function evaluations). Solid blue: CPU; dashed red:"
-        + r" GPU. Dotted green: $E_{\mathrm{CCSD}}$ target where within"
-        + r" plot range. Noisy or non-monotone curves indicate a challenging"
-        + r" optimisation landscape; smooth descent indicates well-conditioned"
-        + r" UCCSD parametrisation.}" + "\n"
+        + "\\caption{\n"
+        + r"$E_{\mathrm{VQE}}^{\mathrm{CPU}}$ (solid blue line) and $E_{\mathrm{VQE}}^{\mathrm{GPU}}$ "
+        + r"(dashed red line) as a function of iteration number in the VQE optimization, for each "
+        + r"computed molecule in the active space $(N_e^{(a)},N_o^{(a)})=(6,7)$. Note that this active "
+        + r"space does not represent uniformly for all molecules the same fraction of the entire Hilbert "
+        + r"space associated with the cc-pVDZ basis set. Yet, it is a consistent size. It is evident that "
+        + r"different electronic configurations result in a spectrum of convergence behaviors, from "
+        + r"extremely rugged to extremely smooth." + "\n}\n"   # no blank line: a paragraph break inside \caption is a LaTeX error
         + r"\label{fig:vqe_convergence}" + "\n"
-        + r"\end{figure*}" + "\n"
-        + FOOTER
+        + r"\end{figure*}"
     )
-    write_both(outdir, "fig17_convergence_curves", body.replace(HEADER, "").replace(HEADER_SUBCAP, "").replace(FOOTER, "").strip())
+    write_both(outdir, "fig17_convergence_curves", body)
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -3651,7 +3791,7 @@ def fig18b_runtime_components(cpu, gpu, molecules, outdir):
     which encode LENGTH FROM ZERO and have no anchor on a log axis.
     """
     print("\n[Fig 18b] Runtime components (quantum vs optimizer, CPU vs GPU) …")
-    NCOLS, NROWS = 4, 4
+    NCOLS = 4
 
     C_CPU = "blue!70!black"
     C_GPU = "red!75!black"
@@ -3659,13 +3799,6 @@ def fig18b_runtime_components(cpu, gpu, molecules, outdir):
              "mark options={draw=black,line width=0.2pt}")
     M_O   = ("mark=square*,mark size=1.6pt,line width=0.4pt,densely dashed,"
              "mark options={draw=black,line width=0.2pt,solid}")
-    # A cell with frame/ticks/grid off.  `hide axis` would be shorter but it
-    # also suppresses the legend, so the pieces are switched off one by one.
-    BLANK = ("  ymode=normal, xmin=0, xmax=1, ymin=0, ymax=1,\n"
-             "  axis line style={draw=none}, tick style={draw=none},\n"
-             "  xtick=\\empty, ytick=\\empty, ylabel={},\n"
-             "  xmajorgrids=false, ymajorgrids=false")
-
     def plot(color, style, pts):
         return f"\\addplot[color={color},{style}] coordinates {{{' '.join(pts)}}};\n"
 
@@ -3692,25 +3825,36 @@ def fig18b_runtime_components(cpu, gpu, molecules, outdir):
             if gr.get("rt_opt"):
                 go.append(f"({sc},{gr['rt_opt']:.6f})")
 
-        ylabel_18 = "" if len(blocks) % NCOLS == 0 else "  ylabel={},\n"
+        first = not blocks
+        # y label only in the first column; the legend is collected from the
+        # first panel and printed once below the grid (\pgfplotslegendfromname)
+        opts = ""
+        if len(blocks) % NCOLS == 0:
+            opts += "  ylabel={Component time [s]},\n"
+        if first:
+            opts += ("  legend to name=componentslegend,\n"
+                     "  legend columns=2,\n"
+                     "  legend style={draw=gray!50, legend cell align=left, column sep=8pt,\n"
+                     "                row sep=2.5pt, font=\\normalsize, fill=white},\n")
+
+        def leg(text):
+            return f"\\addlegendentry{{{text}}}\n" if first else ""
+
         blocks.append(
             f"% === {mol} ===\n"
             f"\\nextgroupplot[\n"
             f"  symbolic x coords={{{','.join(sym_coords)}}},\n"
             f"  xticklabels={{{','.join(sym_labels)}}},\n"
             f"  xtick=data,\n"
-            f"  xticklabel style={{font=\\tiny, rotate=45, anchor=east}},\n"
-            f"{ylabel_18}]\n"
-            + plot(C_CPU, M_Q, cq)
-            + plot(C_GPU, M_Q, gq)
-            + plot(C_CPU, M_O, co)
-            + plot(C_GPU, M_O, go)
-            # Name inside the panel, top-centre.  Emitted AFTER the \addplots
-            # so it draws over them (same z-order reason as mol_label_node);
-            # `enlarge y limits` below reserves the headroom, and the white
-            # backing is the last resort.  mol_label_node() is not used here
-            # only because it offers no fill.
-            + "\\node[anchor=north, font=\\scriptsize\\bfseries, fill=white,\n"
+            f"  xticklabel style={{font=\\footnotesize, rotate=45, anchor=east}},\n"
+            f"{opts}]\n"
+            + plot(C_CPU, M_Q, cq) + leg("CPU -- quantum simulation")
+            + plot(C_GPU, M_Q, gq) + leg("GPU -- quantum simulation")
+            + plot(C_CPU, M_O, co) + leg("CPU -- classical optimizer/control")
+            + plot(C_GPU, M_O, go) + leg("GPU -- classical optimizer/control")
+            # Name inside the panel, top-centre, drawn after the \addplots so it
+            # sits above them; `enlarge y limits` reserves the headroom.
+            + "\\node[anchor=north, font=\\normalsize\\bfseries, fill=white,\n"
               "  fill opacity=0.75, text opacity=1, inner sep=1.5pt]\n"
               f"  at (rel axis cs:0.5,0.99) {{{display(mol)}}};\n"
         )
@@ -3718,68 +3862,44 @@ def fig18b_runtime_components(cpu, gpu, molecules, outdir):
     if not blocks:
         print("  SKIP -- no runtime data.")
         return
-
-    # Shared legend.  \addlegendimage reuses M_Q / M_O, so a swatch can never
-    # disagree with the curve it stands for.
-    blocks.append(
-        "% === shared legend ===\n"
-        "\\nextgroupplot[\n" + BLANK + ",\n"
-        "  legend style={at={(0.5,0.5)}, anchor=center, draw=gray!50,\n"
-        "                legend cell align=left, row sep=2.5pt,\n"
-        "                font=\\scriptsize, fill=white},\n"
-        "]\n"
-        + f"\\addlegendimage{{color={C_CPU},{M_Q}}}\n"
-          r"\addlegendentry{CPU -- quantum simulation}" + "\n"
-        + f"\\addlegendimage{{color={C_GPU},{M_Q}}}\n"
-          r"\addlegendentry{GPU -- quantum simulation}" + "\n"
-        + f"\\addlegendimage{{color={C_CPU},{M_O}}}\n"
-          r"\addlegendentry{CPU -- classical optimizer/control}" + "\n"
-        + f"\\addlegendimage{{color={C_GPU},{M_O}}}\n"
-          r"\addlegendentry{GPU -- classical optimizer/control}" + "\n"
-    )
-    while len(blocks) < NCOLS * NROWS:          # keep the grid rectangular
-        blocks.append("\\nextgroupplot[\n" + BLANK + "]\n")
-
-    n_pairs = sum(len(pair_runs(cpu[m]["runs"], gpu[m]["runs"])) for m in molecules)
+    NROWS = (len(blocks) + NCOLS - 1) // NCOLS
 
     body = (
-        HEADER
-        + r"\begin{figure*}[htbp]" + "\n"
+        r"\begin{figure*}[t]" + "\n"
         + r"\centering\resizebox{\textwidth}{!}{%" + "\n"
         + r"\begin{tikzpicture}" + "\n"
         + r"\begin{groupplot}[" + "\n"
         + f"  group style={{group size={NCOLS} by {NROWS},"
-        + r"horizontal sep=1.9cm,vertical sep=1.7cm}," + "\n"
+        + r"horizontal sep=1.2cm,vertical sep=1.7cm}," + "\n"
         + r"  width=0.27\textwidth, height=0.32\textwidth," + "\n"
         + r"  ymode=log," + "\n"
         + r"  enlarge y limits={upper,value=0.15}," + "\n"
-        + r"  tick label style={font=\scriptsize}," + "\n"
-        + r"  label style={font=\scriptsize}," + "\n"
+        + r"  tick label style={font=\normalsize}," + "\n"
+        + r"  label style={font=\normalsize}," + "\n"
         + r"  ymajorgrids=true, grid style={dotted,gray!30}," + "\n"
-        + r"  ylabel={Component time [s]}," + "\n"
         + "]\n\n"
         + "\n".join(blocks)
+        + "\n"
         + r"\end{groupplot}" + "\n"
         + r"\end{tikzpicture}" + "\n"
-        + r"}" + "\n"
-        + r"\caption{Separation of the measured VQE wall-clock runtime into its"
-        + r" two constituent parts -- the quantum-circuit simulation and the"
-        + r" classical optimizer/control -- for every active-space configuration"
-        + f" $(N_e^{{(a)}},N_o^{{(a)}})$, across all {n_pairs} matched"
-        + r" configurations. Circles joined by solid lines are the accumulated"
-        + r" quantum-simulation time; squares joined by dashed lines are the"
-        + r" classical optimizer/control time. Blue denotes the CPU run and red"
-        + r" the GPU run of the same configuration. Within each device the two"
-        + r" components account for that device's total runtime exactly, so"
-        + r" these runs carry no separate residual-overhead component. The"
-        + r" vertical axes are logarithmic.}" + "\n"
+        + "}\n\n"
+        + r"\vspace{4pt}" + "\n"
+        + r"\pgfplotslegendfromname{componentslegend}" + "\n"
+        + r"\caption{Separation of the measured VQE wall-clock runtime into constituent parts: "
+        + r"the quantum-circuit simulation and the classical optimizer/control for every active-space "
+        + r"configuration $(N_e^{(a)},N_o^{(a)})$, across all "
+        + f"{sum(len(pair_runs(cpu[m]['runs'], gpu[m]['runs'])) for m in molecules)}"
+        + r" matched configurations. Circles joined by solid lines report the accumulated "
+        + r"quantum-simulation time; squares joined by dashed lines report the classical "
+        + r"optimizer/control time. Blue and red dots/lines are used for CPU and GPU runs, "
+        + r"respectively, as indicated in the legend. " + "\n"
+        + r"Within each device, the two components account for that device's total runtime "
+        + r"exactly, so these runs carry no separate residual-overhead component. "
+        + r"The vertical axes are logarithmic.}" + "\n"
         + r"\label{fig:runtime_components}" + "\n"
-        + r"\end{figure*}" + "\n"
-        + FOOTER
+        + r"\end{figure*}"
     )
-    write_both(outdir, "fig18b_runtime_components",
-               body.replace(HEADER, "").replace(HEADER_SUBCAP, "")
-                   .replace(FOOTER, "").strip())
+    write_both(outdir, "fig18b_runtime_components", body)
 
 # ══════════════════════════════════════════════════════════════════
 #  FIG 19 -- CCSD T1 / T2 DIAGNOSTICS  (multireference character)
@@ -3889,136 +4009,99 @@ def fig19_ccsd_diagnostics(cpu, gpu, molecules, outdir):
 
 def fig20_circuit_complexity(cpu, gpu, molecules, outdir):
     """
-    Two-panel figure:
-    Left:  UCCSD circuit parameters vs qubit count (scatter, per molecule)
-    Right: Hamiltonian Pauli terms vs qubit count (scatter, per molecule)
-    Both panels include a dashed power-law guide line.
+    Two-panel figure, log-log:
+    (a) UCCSD circuit parameters vs qubit count,
+    (b) Hamiltonian Pauli terms vs qubit count.
+    One \\addplot per molecule; symbol and colour come from the shared
+    `mol <name>` styles (MOL_STYLES), identical to the GPU-speedup scatter.
     """
     print("\n[Fig 20] Circuit complexity: n_params + ham_terms vs qubits …")
 
-    # Marker SHAPE encodes the molecule, matching the pgfplots scatter plots
-    # (make_scatter_plots.py TIKZ_MARKS, assigned in MOL_ORDER) so the two
-    # figure families use identical molecule symbols.
-    # NB: use OPEN oplus/otimes (not oplus*/otimes*) -- the filled '*'
-    # variants hide the inner +/x glyph and render as plain filled circles,
-    # colliding with '*' (the first molecule). Open versions keep +/x visible.
-    TIKZ_MARKS = ["*", "square*", "triangle*", "diamond*", "pentagon*", "o",
-                  "square", "triangle", "diamond", "pentagon", "oplus",
-                  "otimes", "star"]
-    mol_mark = {m: TIKZ_MARKS[i % len(TIKZ_MARKS)] for i, m in enumerate(MOL_ORDER)}
-    def _shape(mol):
-        return (mol_mark.get(mol, "*"), "")
-
-    # collect points; each carries its molecule and (Ne,No) config
-    param_pts, ham_pts = [], []     # (qubits, value, mol, (ne,no))
-    configs = set()
+    canon = set(CANONICAL_AS)
+    param_pts, ham_pts = {}, {}
     for mol in molecules:
-        for r in cpu[mol]["runs"]:
-            q, npr, ht = r["qubits"], r["n_params"], r["ham_terms"]
-            cfg = (r["ne"], r["no"])
-            if q and npr:
-                param_pts.append((q, npr, mol, cfg)); configs.add(cfg)
-            if q and ht:
-                ham_pts.append((q, ht, mol, cfg));   configs.add(cfg)
+        runs = sorted((r for r in cpu[mol]["runs"] if (r["ne"], r["no"]) in canon),
+                      key=lambda r: (r["ne"], r["no"]))
+        param_pts[mol] = [(r["qubits"], r["n_params"]) for r in runs
+                          if r["qubits"] and r["n_params"]]
+        ham_pts[mol] = [(r["qubits"], r["ham_terms"]) for r in runs
+                        if r["qubits"] and r["ham_terms"]]
 
-    if not param_pts:
+    if not any(param_pts.values()):
         print("  SKIP -- no circuit complexity data.")
         return
 
-    # Marker COLOUR encodes active-space size on a red->violet scale,
-    # ordered by (Ne,No) so the smallest AS is red and the largest violet.
-    cfg_order = sorted(configs)
-    n_cfg = max(len(cfg_order), 1)
-
-    def _as_rgb(i, n):
-        t = i / max(n - 1, 1)
-        r, g, b = colorsys.hsv_to_rgb(0.80 * t, 0.85, 0.90)   # red -> violet
-        return round(r, 3), round(g, 3), round(b, 3)
-
-    color_defs, cfg_color = "", {}
-    for i, cfg in enumerate(cfg_order):
-        cname = f"cfgcol{i}"
-        r, g, b = _as_rgb(i, n_cfg)
-        color_defs += f"\\definecolor{{{cname}}}{{rgb}}{{{r},{g},{b}}}\n"
-        cfg_color[cfg] = cname
-
-    # one (forget-plot) marker per point: shape=molecule, colour=config
-    def data_block(pts):
-        out = []
-        for q, v, mol, cfg in sorted(pts, key=lambda p: (p[2], p[3])):
-            mk, mo = _shape(mol)
-            opt = f", {mo}" if mo else ""
-            out.append(
-                f"\\addplot[only marks, color={cfg_color[cfg]}, mark={mk}{opt},"
-                f" mark size=2.4pt, forget plot] coordinates {{({q},{v})}};\n"
-            )
-        return "".join(out)
-
-    param_block = data_block(param_pts)
-    ham_block   = data_block(ham_pts)
-
-    # SINGLE legend: molecule shapes only (drawn neutral/black), on ax2.
-    def _legend_entry(mol):
-        mk, mo = _shape(mol)
-        opt = f", {mo}" if mo else ""
-        return (f"\\addlegendimage{{only marks, mark={mk}{opt}, black}}\n"
-                f"\\addlegendentry{{{display(mol)}}}\n")
-    legend_block = "".join(_legend_entry(mol) for mol in molecules)
+    def data_block(pts, legend):
+        out = ""
+        for mol in molecules:
+            if not pts[mol]:
+                continue
+            style = (mol_style(mol) + "]").ljust(16)
+            coords = " ".join(f"({q},{v})" for q, v in pts[mol])
+            out += f"\\addplot[only marks, {style} coordinates {{{coords}}};\n"
+            if legend:
+                out += f"\\addlegendentry{{{display(mol)}}}\n"
+        return out
 
     body = (
-        HEADER
-        + color_defs
-        + r"\begin{figure}[htbp]" + "\n"
+        r"\begin{figure*}[t]" + "\n"
         + r"\centering" + "\n"
+        + r"\resizebox{\textwidth}{!}{%" + "\n"
         + r"\begin{tikzpicture}" + "\n"
-        # Left panel: n_params (no legend)
         + r"\begin{axis}[" + "\n"
         + r"  name=ax1," + "\n"
         + r"  width=0.48\textwidth, height=0.40\textwidth," + "\n"
         + r"  xlabel={Qubit count}," + "\n"
-        + r"  ylabel={UCCSD parameters $N_{\mathrm{params}}$}," + "\n"
+        + r"  ylabel={$N_{\mathrm{UCCSD}}$}," + "\n"
         + r"  xmode=log, ymode=log," + "\n"
+        + r"  xtick={6,8,10,12,14}," + "\n"
+        + r"  xticklabels={6,8,10,12,14}," + "\n"
+        + r"  ytick={5,10,20,50,100,200}," + "\n"
+        + r"  yticklabels={5,10,20,50,100,200}," + "\n"
         + r"  grid=both, grid style={dotted,gray!30}," + "\n"
-        + r"  tick label style={font=\small}, label style={font=\small}," + "\n"
+        + r"  tick label style={font=\normalsize}, label style={font=\normalsize}," + "\n"
         + r"  title={(a) Circuit parameters}," + "\n"
         + "]\n"
-        + param_block
+        + data_block(param_pts, legend=False)
         + r"\end{axis}" + "\n"
-        # Right panel: ham_terms (holds the single shared molecule legend)
         + r"\begin{axis}[" + "\n"
         + r"  name=ax2, at={(ax1.south east)}, anchor=south west," + "\n"
-        + r"  xshift=1.2cm," + "\n"
+        + r"  xshift=1.7cm," + "\n"
         + r"  width=0.48\textwidth, height=0.40\textwidth," + "\n"
         + r"  xlabel={Qubit count}," + "\n"
-        + r"  ylabel={Hamiltonian Pauli terms}," + "\n"
+        + r"  ylabel={$N_\mathrm{Pauli}$}," + "\n"
         + r"  xmode=log, ymode=log," + "\n"
+        + r"  xtick={6,8,10,12,14}," + "\n"
+        + r"  xticklabels={6,8,10,12,14}," + "\n"
+        + r"  ytick={20,50,100,200,500,1000,2000,5000}," + "\n"
+        + r"  yticklabels={20,50,100,200,500,1000,2000,5000}," + "\n"
         + r"  grid=both, grid style={dotted,gray!30}," + "\n"
-        + r"  tick label style={font=\small}, label style={font=\small}," + "\n"
-        + r"  legend style={font=\tiny, at={(1.02,1)}, anchor=north west,"
-        + r"legend columns=1}," + "\n"
+        + r"  tick label style={font=\normalsize}, label style={font=\normalsize}," + "\n"
+        + r"  legend style={font=\normalsize, at={(1.02,1)}, anchor=north west, legend columns=1}," + "\n"
         + r"  title={(b) Hamiltonian complexity}," + "\n"
         + "]\n"
-        + ham_block
-        + legend_block
+        + data_block(ham_pts, legend=True)
         + r"\end{axis}" + "\n"
-        + r"\end{tikzpicture}" + "\n"
-        + r"\caption{Quantum circuit complexity scaling with qubit count."
-        + r" (a)~UCCSD variational parameters $N_{\mathrm{params}}$ and"
-        + r" (b)~non-constant qubit-Hamiltonian Pauli terms, both vs qubit"
-        + r" count (log--log). Each point is one active-space configuration:"
-        + r" marker \emph{shape} identifies the molecule (legend), while marker"
-        + r" \emph{colour} encodes the active-space size on a red$\to$violet"
-        + r" scale (smallest $(2,3)$ red $\to$ largest $(6,7)$ violet)."
-        + r" In panel~(a) $N_{\mathrm{params}}$ depends only on the active space"
-        + r" $(N_e^{(a)},N_o^{(a)})$, so all molecules coincide at each"
-        + r" configuration. Super-linear scaling of both quantities with qubit"
-        + r" count quantifies the quantum resource overhead and motivates GPU"
-        + r" acceleration for larger active spaces.}" + "\n"
+        + r"\end{tikzpicture}}" + "\n"
+        + r"\caption{Quantum circuit complexity scaling with qubit count, in log-log scale. "
+        + r"Each point is one active-space configuration; marker shape and colour identify the "
+        + r"molecule (legend; same symbols as in the GPU-speedup figure of the main text). "
+        + r"At 6, 8 and 10 qubits several active spaces share the same qubit count "
+        + r"(e.g.\ (4,5) and (6,5)), which gives more than one marker per molecule." + "\n"
+        + r"(a)~$N_{\mathrm{UCCSD}}$ is the number of UCCSD variational parameters, plotted as a "
+        + r"function of the number of qubits in the computation. $N_{\mathrm{UCCSD}}$ depends only on "
+        + r"the active space $(N_e^{(a)},N_o^{(a)})$, so the markers of all molecules coincide at each "
+        + r"configuration. (b)~$N_{\mathrm{Pauli}}$ is the number of non-constant qubit-Hamiltonian "
+        + r"Pauli terms, plotted as a function of the number of qubits in the computation; active "
+        + r"spaces with the same qubit count but different electron numbers contain different orbitals "
+        + r"and can have different $N_{\mathrm{Pauli}}$." + "\n"
+        + r"Super-linear scaling of both $N_{\mathrm{UCCSD}}$ and $N_{\mathrm{Pauli}}$ with qubit "
+        + r"count quantifies the quantum resource overhead.}" + "\n"
         + r"\label{fig:circuit_complexity}" + "\n"
-        + r"\end{figure}" + "\n"
-        + FOOTER
+        + r"\end{figure*}"
     )
-    write_both(outdir, "fig20_circuit_complexity", body.replace(HEADER, "").replace(HEADER_SUBCAP, "").replace(FOOTER, "").strip())
+    write_both(outdir, "fig20_circuit_complexity", body,
+               embed_header=MOL_STYLES + HEADER_EMBED, standalone_prefix=MOL_STYLES)
 
 # ══════════════════════════════════════════════════════════════════
 #  FIG 21 -- CORRELATION ENERGY RECOVERY (LOG SCALE VERSION)
