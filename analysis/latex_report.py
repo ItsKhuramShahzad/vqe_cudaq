@@ -234,6 +234,7 @@ def parse_pkl(fp):
             "d_casci"    : cmp.get("d_vqe_minus_casci"),
             # convergence trace (subsampled <=200 pts, absolute E in Ha)
             "econv"      : econv_total,
+            "econv_full" : [e + c0 for e in econv_raw],      # every evaluation (Fig 17)
             "nfev_actual": len(econv_raw),
             # quantum time distribution
             "qt_mean"    : qt_mean,
@@ -3545,28 +3546,37 @@ def fig17_convergence_curves(cpu, gpu, molecules, outdir):
 
         cr = pick_run(cpu[mol]["runs"])
         gr = pick_run(gpu[mol]["runs"])
-        if cr is None or not cr.get("econv"):
+        if cr is None or not cr.get("econv_full"):
             continue
 
-        ec = cr["econv"]
-        eg = gr["econv"] if gr and gr.get("econv") else []
+        ec = cr["econv_full"]
+        eg = gr["econv_full"] if gr and gr.get("econv_full") else []
 
-        # subsample to <=100 pts for tex size
-        def sub(lst, n=100):
-            if len(lst) <= n: return list(lst)
-            step = len(lst)//n
-            return lst[::step]
+        # every evaluation is shown: per block of evaluations the lowest and the highest
+        # energy are kept in their order, so the drawn line is the same as the full one at
+        # print size while the .tex stays small (<= 2*NBLOCK points per curve)
+        def envelope(lst, nblock=600):
+            n = len(lst)
+            size = max(1, -(-n // nblock))
+            pts = []
+            for start in range(0, n, size):
+                block = lst[start:start + size]
+                i_lo = min(range(len(block)), key=block.__getitem__)
+                i_hi = max(range(len(block)), key=block.__getitem__)
+                for i in sorted({i_lo, i_hi}):
+                    pts.append((start + i + 1, block[i]))
+            return pts
 
-        ec_s = sub(ec); eg_s = sub(eg)
-        c_coords = " ".join(f"({i},{v:.6f})" for i, v in enumerate(ec_s))
-        g_coords = " ".join(f"({i},{v:.6f})" for i, v in enumerate(eg_s))
+        ec_s = envelope(ec); eg_s = envelope(eg)
+        c_coords = " ".join(f"({i/1000:.4f},{v:.6f})" for i, v in ec_s)
+        g_coords = " ".join(f"({i/1000:.4f},{v:.6f})" for i, v in eg_s)
 
-        all_E = ec_s + eg_s
+        all_E = list(ec) + list(eg)
         if not all_E: continue
         ymin_v = min(all_E); ymax_v = max(all_E)
         rng = max(abs(ymax_v - ymin_v), 1e-6)
         ymin_v -= rng * 0.12; ymax_v += rng * 0.12
-        xmax_v = max(len(ec_s), len(eg_s), 1) - 1
+        xmax_v = round(max(len(ec), len(eg), 1) / 1000, 3)
 
         ccsd_line = ""
         if E_ccsd is not None and ymin_v <= E_ccsd <= ymax_v + rng:
@@ -3580,9 +3590,9 @@ def fig17_convergence_curves(cpu, gpu, molecules, outdir):
         label_str = f"({cr['ne']},{cr['no']})"
         col_idx17 = len(blocks) % NCOLS
         ylabel_17 = (
-            r"xlabel={Iteration}, ylabel={$E_{\mathrm{VQE}}$ [Ha]},"
+            r"xlabel={Iteration ($\times 10^{3}$)}, ylabel={$E_{\mathrm{VQE}}$ [Ha]},"
             if col_idx17 == 0 else
-            r"xlabel={Iteration}, ylabel={},"
+            r"xlabel={Iteration ($\times 10^{3}$)}, ylabel={},"
         )
         blocks.append(
             f"% === {mol} ===\n"
@@ -3624,7 +3634,8 @@ def fig17_convergence_curves(cpu, gpu, molecules, outdir):
         + r"}" + "\n"
         + "\\caption{\n"
         + r"$E_{\mathrm{VQE}}^{\mathrm{CPU}}$ (solid blue line) and $E_{\mathrm{VQE}}^{\mathrm{GPU}}$ "
-        + r"(dashed red line) as a function of iteration number in the VQE optimization, for each "
+        + r"(dashed red line) as a function of iteration number in the VQE optimization (every energy "
+        + r"evaluation of the run is shown), for each "
         + r"computed molecule in the active space $(N_e^{(a)},N_o^{(a)})=(6,7)$. Note that this active "
         + r"space does not represent uniformly for all molecules the same fraction of the entire Hilbert "
         + r"space associated with the cc-pVDZ basis set. Yet, it is a consistent size. It is evident that "
